@@ -18,14 +18,24 @@ class Presence:
     # synchronously, since the process is about to exit.
     def __init__(self, on_change):
         self.on_change = on_change
-        self._online = True
+        self._online = True     # auto state from session events
+        self._manual = None     # None = follow pc, True/False = forced from tray
         self._lock = threading.Lock()
         self._hwnd = None
 
     @property
     def online(self):
         with self._lock:
-            return self._online
+            return self._online if self._manual is None else self._manual
+
+    @property
+    def manual(self):
+        with self._lock:
+            return self._manual
+
+    def set_manual(self, value): # True (online) / False (offline) / None (auto)
+        with self._lock:
+            self._manual = value
 
     def _set(self, online, blocking=False):
         with self._lock:

@@ -21,6 +21,7 @@ try {
         --noconsole `
         --name "twitterbanner" `
         --collect-submodules x_client_transaction `
+        --collect-all emoji `
         --icon "$iconfile" `
         --version-file "$verfile" `
         --distpath "$root" `

@@ -15,6 +15,7 @@ from modules.status import get_status_summary
 from modules import following as following_mod
 from modules import render
 from modules import cookies as cookies_mod
+from modules import twemoji
 from modules.presence import Presence
 
 #*//////////////////////////////////////////////////////////////////////*#
@@ -107,17 +108,16 @@ def build_elements(cfg):
                          "followers": followers})
         logging.info(f"followers: {[h for _, h, _ in followers]}")
 
-    if cfg.getboolean("presence", "enabled", fallback=True):
-        online = PRESENCE.online if PRESENCE else True
-        text = cfg.get("presence", "online_text" if online else "offline_text",
-                       fallback="online" if online else "offline")
-        color = cfg.get("presence", "online_color" if online else "offline_color",
-                        fallback="#46d160" if online else "#ff4d4d")
-        elements.append({"kind": "label", "pos": cfg.get("presence", "position", fallback="bottom-right"),
-                         "text": text, "color": render.hex_rgba(color)})
-        logging.info(f"presence: {text}")
-
     return elements
+
+def is_offline(cfg):
+    # presence takes over the whole banner when offline; online = normal widgets.
+    # a manual tray override always applies; auto (pc) detection only when enabled.
+    if PRESENCE is None:
+        return False
+    if PRESENCE.manual is not None:
+        return not PRESENCE.manual
+    return cfg.getboolean("presence", "enabled", fallback=False) and not PRESENCE.online
 
 def update_twitter_banner(banner_image_path, tw):
     auth = tweepy.OAuth1UserHandler(
@@ -130,18 +130,34 @@ def update_twitter_banner(banner_image_path, tw):
 def runupd():
     try:
         cfg = load_config()
-        elements = build_elements(cfg)
-
+        twemoji.configure(
+            twemoji_dir=cfg.get("emoji", "twemoji_dir", fallback=None),
+            cache_dir=os.path.join(base_dir(), "media", "emojicache"),
+            system_font=cfg.get("emoji", "system_font", fallback=None),
+            on=cfg.getboolean("emoji", "enabled", fallback=True),
+        )
         input_image = media_path(cfg.get("media", "base_image", fallback="base.png"))
         output_image = os.path.join(base_dir(), "currentbanner.png")
         fontsize = cfg.getint("banner", "fontsize", fallback=25)
-        render.render_banner(
-            elements, input_image, output_image,
-            fontsize=fontsize,
-            padding=cfg.getint("banner", "padding", fallback=60),
-            avatar_size=cfg.getint("banner", "avatar_size", fallback=64),
-            small_fontsize=cfg.getint("banner", "small_fontsize", fallback=fontsize//2),
-        )
+
+        if is_offline(cfg):
+            logging.info("presence: offline (banner takeover)")
+            render.render_offline(
+                input_image, output_image,
+                cfg.get("presence", "offline_text", fallback="offline"),
+                media_path(cfg.get("presence", "offline_icon", fallback="offlineicon.png")),
+                fontsize=cfg.getint("presence", "offline_fontsize", fallback=fontsize*2),
+                brightness=cfg.getfloat("presence", "offline_brightness", fallback=0.5),
+                icon_height=cfg.getint("presence", "offline_icon_height", fallback=160),
+            )
+        else:
+            render.render_banner(
+                build_elements(cfg), input_image, output_image,
+                fontsize=fontsize,
+                padding=cfg.getint("banner", "padding", fallback=60),
+                avatar_size=cfg.getint("banner", "avatar_size", fallback=64),
+                small_fontsize=cfg.getint("banner", "small_fontsize", fallback=fontsize//2),
+            )
 
         logging.info("updating banner..")
         update_twitter_banner(output_image, twitter_creds())
@@ -179,12 +195,29 @@ def make_tray(script_dir, stop_event, update_event, presence):
         )
         on_exit(icon, item)
 
+    def set_status(value):
+        def handler(icon, item):
+            presence.set_manual(value)
+            logging.info(f"tray: status -> {'auto' if value is None else 'online' if value else 'offline'}")
+            update_event.set() # redraw with the new state
+        return handler
+
+    status_menu = Menu(
+        MenuItem("auto (follow pc)", set_status(None), radio=True,
+                 checked=lambda i: presence.manual is None),
+        MenuItem("online", set_status(True), radio=True,
+                 checked=lambda i: presence.manual is True),
+        MenuItem("offline", set_status(False), radio=True,
+                 checked=lambda i: presence.manual is False),
+    )
+
     try:
         tray_image = Image.open(media_path(load_config().get("media", "icon", fallback="icon.png")))
     except (OSError, IOError):
         tray_image = Image.new("RGBA", (64, 64), (0, 0, 0, 255))
 
     menu = Menu(
+        MenuItem("status", status_menu),
         MenuItem("recompile and reopen", on_recompile),
         MenuItem("update now", on_update_now),
         MenuItem("exit", on_exit),

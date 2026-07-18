@@ -1,5 +1,6 @@
 import re
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageEnhance
+from modules import twemoji
 
 BANNER_SIZE = (900, 300) # exact size twitter needs for transparency
 
@@ -35,12 +36,45 @@ def load_font(size):
 
 #*//////////////////////////////////////////////////////////////////////*#
 
-def measure(draw, text, fnt):
+def _measure_plain(draw, text, fnt):
     try:
         b = draw.textbbox((0, 0), text, font=fnt)
         return b[2]-b[0], b[3]-b[1]
     except ValueError:
         return draw.textsize(text, font=fnt)
+
+def measure(draw, text, fnt):
+    # emoji count as square advances (font size) so wrapping/boxes stay correct
+    if not twemoji.enabled or text.isascii():
+        return _measure_plain(draw, text, fnt)
+    w, h, es = 0, 0, fnt.size
+    for kind, val in twemoji.segments(text):
+        if kind == "emoji":
+            w += es; h = max(h, es)
+        elif val:
+            tw, th = _measure_plain(draw, val, fnt)
+            w += tw; h = max(h, th)
+    return w, h
+
+def draw_rich(im, d, x, y, text, fnt, fill):
+    # draw text with emoji rendered as pasted images, matching measure()'s widths
+    if not twemoji.enabled or text.isascii():
+        d.text((x, y), text, font=fnt, fill=fill)
+        return
+    es = fnt.size
+    ey = y + max(0, (line_height(d, fnt) - es)//2)
+    cx = x
+    for kind, val in twemoji.segments(text):
+        if kind == "emoji":
+            img = twemoji.emoji_image(val, es)
+            if img is not None:
+                im.paste(img, (cx, ey), img)
+            else:
+                d.text((cx, y), val, font=fnt, fill=fill)
+            cx += es
+        elif val:
+            d.text((cx, y), val, font=fnt, fill=fill)
+            cx += _measure_plain(d, val, fnt)[0]
 
 def line_height(draw, fnt):
     try:
@@ -137,7 +171,7 @@ def text_block(draw, main, small, font, small_font, max_width, align):
                 for i, (w, is_link, ww) in enumerate(line):
                     if i > 0:
                         cx += sw
-                    d.text((cx, yy), w, font=fnt, fill=LINK_COLOR if is_link else fill)
+                    draw_rich(im, d, cx, yy, w, fnt, LINK_COLOR if is_link else fill)
                     if is_link:
                         d.line([(cx, yy+asc+1), (cx+ww, yy+asc+1)], fill=LINK_COLOR, width=2)
                     cx += ww
@@ -152,10 +186,8 @@ def label_block(draw, text, color, font):
     w, _ = measure(draw, text, font)
     h = line_height(draw, font)
     def render(im, d, x, y):
-        d.text((x, y), text, font=font, fill=color)
+        draw_rich(im, d, x, y, text, font, color)
     return {"w": w, "h": h, "render": render}
-
-FADED = (255,255,255,128) # 0.5 opacity handle
 
 def followers_block(draw, header, followers, font, small_font, avatar_size, align):
     # header line, then one [avatar][name / @handle] row per follower
@@ -185,7 +217,7 @@ def followers_block(draw, header, followers, font, small_font, avatar_size, alig
     def render(im, d, x, y):
         yy = y
         if header:
-            d.text((x + line_x(header_w), yy), header, font=font, fill=WHITE)
+            draw_rich(im, d, x + line_x(header_w), yy, header, font, WHITE)
             yy += header_h + row_gap
         for name, handle, img, rw in rows:
             rx = x + line_x(rw)
@@ -197,8 +229,8 @@ def followers_block(draw, header, followers, font, small_font, avatar_size, alig
                 d.ellipse([rx, ay, rx+avatar_size, ay+avatar_size], fill=(120,120,120,255))
             tx = rx + avatar_size + gap
             ty = yy + (row_h - text_h)//2
-            d.text((tx, ty), name, font=font, fill=WHITE)
-            d.text((tx, ty + lh), handle, font=small_font, fill=FADED)
+            draw_rich(im, d, tx, ty, name, font, WHITE)
+            draw_rich(im, d, tx, ty + lh, handle, small_font, SMALL_FILL)
             yy += row_h + row_gap
 
     return {"w": box_w, "h": box_h, "render": render}
@@ -216,7 +248,7 @@ def avatar_block(draw, username, avatar_img, font, avatar_size):
             im.paste(rounded, (x, ay), rounded)
         else:
             d.ellipse([x, ay, x+avatar_size, ay+avatar_size], fill=(120,120,120,255))
-        d.text((x + avatar_size + gap, y + (h - lh)//2), username, font=font, fill=WHITE)
+        draw_rich(im, d, x + avatar_size + gap, y + (h - lh)//2, username, font, WHITE)
     return {"w": w, "h": h, "render": render}
 
 #*//////////////////////////////////////////////////////////////////////*#
@@ -280,6 +312,36 @@ def render_banner(elements, input_path, output_path, fontsize=25, padding=60, av
     draw = ImageDraw.Draw(im)
     for rect, block, x, y in placed:
         block["render"](im, draw, x, y)
+
+    if im.size != BANNER_SIZE:
+        im = im.resize(BANNER_SIZE, Image.LANCZOS)
+    im.save(output_path, format="PNG", optimize=False)
+
+def render_offline(input_path, output_path, text, icon_path, fontsize=50, brightness=0.5, icon_height=160):
+    # offline takeover: dim the base (rgb only, transparency preserved) and
+    # center the offline icon above the text, dropping every other widget
+    im = Image.open(input_path).convert("RGBA")
+    r, g, b, a = im.split()
+    rgb = ImageEnhance.Brightness(Image.merge("RGB", (r, g, b))).enhance(brightness)
+    im = Image.merge("RGBA", (*rgb.split(), a))
+    W, H = im.size
+
+    draw = ImageDraw.Draw(im)
+    font = load_font(fontsize)
+    try:
+        icon = Image.open(icon_path).convert("RGBA")
+        icon = icon.resize((round(icon.width * icon_height / icon.height), icon_height), Image.LANCZOS)
+    except (OSError, IOError):
+        icon = None
+
+    gap = 16
+    tw, th = measure(draw, text, font)
+    icon_h = icon.height if icon else 0
+    total = icon_h + (gap if icon else 0) + th
+    y0 = (H - total)//2
+    if icon:
+        im.paste(icon, ((W - icon.width)//2, y0), icon)
+    draw_rich(im, draw, (W - tw)//2, y0 + icon_h + (gap if icon else 0), text, font, WHITE)
 
     if im.size != BANNER_SIZE:
         im = im.resize(BANNER_SIZE, Image.LANCZOS)
