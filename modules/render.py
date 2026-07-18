@@ -1,0 +1,286 @@
+import re
+from PIL import Image, ImageDraw, ImageFont
+
+BANNER_SIZE = (900, 300) # exact size twitter needs for transparency
+
+WHITE = (255,255,255,255)
+SMALL_FILL = (255,255,255,200)
+LINK_COLOR = (100,218,255,255) # #64daff
+
+FONT_PATHS = [
+    "H:/Users/Admin/Downloads/ruji.ttf",
+    "ruji.ttf",
+    "/home/soggycat/banner/ruji.ttf",
+]
+SYSTEM_FONTS = [
+    "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/calibri.ttf",
+    "C:/Windows/Fonts/tahoma.ttf",
+]
+
+link_re = re.compile(r"<a\b[^>]*>(.*?)</a>", re.DOTALL | re.IGNORECASE)
+tag_re = re.compile(r"<[^>]+>")
+
+def hex_rgba(h, a=255):
+    h = h.lstrip("#")
+    return (int(h[0:2],16), int(h[2:4],16), int(h[4:6],16), a)
+
+def load_font(size):
+    for p in FONT_PATHS + SYSTEM_FONTS:
+        try:
+            return ImageFont.truetype(p, size)
+        except (OSError, IOError):
+            continue
+    return ImageFont.load_default()
+
+#*//////////////////////////////////////////////////////////////////////*#
+
+def measure(draw, text, fnt):
+    try:
+        b = draw.textbbox((0, 0), text, font=fnt)
+        return b[2]-b[0], b[3]-b[1]
+    except ValueError:
+        return draw.textsize(text, font=fnt)
+
+def line_height(draw, fnt):
+    try:
+        return sum(fnt.getmetrics())
+    except AttributeError:
+        return measure(draw, "Ay", fnt)[1]
+
+def ascent(draw, fnt):
+    try:
+        return fnt.getmetrics()[0]
+    except AttributeError:
+        return measure(draw, "Ay", fnt)[1]
+
+def to_words(text):
+    # (word, is_link) tokens; <a> inner text becomes link words, "\n" a break
+    runs, pos = [], 0
+    for m in link_re.finditer(text):
+        if m.start() > pos:
+            runs.append((tag_re.sub("", text[pos:m.start()]), False))
+        runs.append((tag_re.sub("", m.group(1)), True))
+        pos = m.end()
+    if pos < len(text):
+        runs.append((tag_re.sub("", text[pos:]), False))
+
+    words = []
+    for run_text, is_link in runs:
+        for i, seg in enumerate(run_text.split("\n")):
+            if i > 0:
+                words.append(("\n", None))
+            for w in seg.split(" "):
+                if w != "":
+                    words.append((w, is_link))
+    return words
+
+def wrap_words(draw, text, fnt, max_width):
+    space_w = measure(draw, " ", fnt)[0]
+    lines, cur, cur_w = [], [], 0
+    for w, is_link in to_words(text):
+        if w == "\n":
+            lines.append(cur); cur, cur_w = [], 0
+            continue
+        ww = measure(draw, w, fnt)[0]
+        add = ww + (space_w if cur else 0)
+        if max_width is not None and cur and cur_w + add > max_width:
+            lines.append(cur); cur, cur_w = [], 0
+            add = ww
+        cur.append((w, is_link, ww))
+        cur_w += add
+    lines.append(cur)
+    return lines, space_w
+
+def line_w(line, space_w):
+    return sum(w for _, _, w in line) + space_w * max(len(line)-1, 0)
+
+def truncate(draw, text, fnt, max_w):
+    if measure(draw, text, fnt)[0] <= max_w:
+        return text
+    while text and measure(draw, text + "...", fnt)[0] > max_w:
+        text = text[:-1]
+    return text + "..."
+
+def round_avatar(img, size):
+    img = img.convert("RGBA").resize((size, size), Image.LANCZOS)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, size-1, size-1], fill=255)
+    img.putalpha(mask)
+    return img
+
+#*//////////////////////////////////////////////////////////////////////*#
+
+GAP = 5      # between main and small block
+LINE_GAP = 2 # between wrapped lines
+
+def text_block(draw, main, small, font, small_font, max_width, align):
+    main_lines, main_sw = wrap_words(draw, main, font, max_width)
+    small_lines, small_sw = wrap_words(draw, small, small_font, max_width) if small else ([], 0)
+    mlh, slh = line_height(draw, font), line_height(draw, small_font)
+    masc, sasc = ascent(draw, font), ascent(draw, small_font)
+
+    main_ws = [line_w(l, main_sw) for l in main_lines]
+    small_ws = [line_w(l, small_sw) for l in small_lines]
+    box_w = max(main_ws + small_ws) if (main_ws or small_ws) else 0
+
+    main_h = len(main_lines)*mlh + max(len(main_lines)-1, 0)*LINE_GAP
+    small_h = (len(small_lines)*slh + max(len(small_lines)-1, 0)*LINE_GAP) if small_lines else 0
+    box_h = main_h + (GAP + small_h if small_lines else 0)
+
+    def render(im, d, x, y):
+        def rows(lines, ws, fnt, fill, asc, sw, start_y):
+            yy = start_y
+            for line, lw in zip(lines, ws):
+                lx = x if align == "left" else x + box_w - lw if align == "right" else x + (box_w - lw)//2
+                cx = lx
+                for i, (w, is_link, ww) in enumerate(line):
+                    if i > 0:
+                        cx += sw
+                    d.text((cx, yy), w, font=fnt, fill=LINK_COLOR if is_link else fill)
+                    if is_link:
+                        d.line([(cx, yy+asc+1), (cx+ww, yy+asc+1)], fill=LINK_COLOR, width=2)
+                    cx += ww
+                yy += line_height(d, fnt) + LINE_GAP
+        rows(main_lines, main_ws, font, WHITE, masc, main_sw, y)
+        if small_lines:
+            rows(small_lines, small_ws, small_font, SMALL_FILL, sasc, small_sw, y + main_h + GAP)
+
+    return {"w": box_w, "h": box_h, "render": render}
+
+def label_block(draw, text, color, font):
+    w, _ = measure(draw, text, font)
+    h = line_height(draw, font)
+    def render(im, d, x, y):
+        d.text((x, y), text, font=font, fill=color)
+    return {"w": w, "h": h, "render": render}
+
+FADED = (255,255,255,128) # 0.5 opacity handle
+
+def followers_block(draw, header, followers, font, small_font, avatar_size, align):
+    # header line, then one [avatar][name / @handle] row per follower
+    gap = 8      # avatar to text
+    row_gap = 6  # between rows
+    lh = line_height(draw, font)
+    slh = line_height(draw, small_font)
+    text_h = lh + slh
+    row_h = max(avatar_size, text_h)
+
+    name_cap = 360 # draw px, so one long name cannot blow out the banner
+    header_w = measure(draw, header, font)[0] if header else 0
+    header_h = lh if header else 0
+    rows = []
+    for name, handle, img in followers:
+        name = truncate(draw, name, font, name_cap)
+        handle = truncate(draw, handle, small_font, name_cap)
+        tw = max(measure(draw, name, font)[0], measure(draw, handle, small_font)[0])
+        rows.append((name, handle, img, avatar_size + gap + tw))
+    box_w = max([header_w] + [rw for *_, rw in rows]) if (header or rows) else 0
+    box_h = header_h + (row_gap if header and rows else 0) \
+        + len(rows)*row_h + row_gap*max(len(rows)-1, 0)
+
+    def line_x(w):
+        return 0 if align == "left" else box_w - w if align == "right" else (box_w - w)//2
+
+    def render(im, d, x, y):
+        yy = y
+        if header:
+            d.text((x + line_x(header_w), yy), header, font=font, fill=WHITE)
+            yy += header_h + row_gap
+        for name, handle, img, rw in rows:
+            rx = x + line_x(rw)
+            ay = yy + (row_h - avatar_size)//2
+            if img is not None:
+                rounded = round_avatar(img, avatar_size)
+                im.paste(rounded, (rx, ay), rounded)
+            else:
+                d.ellipse([rx, ay, rx+avatar_size, ay+avatar_size], fill=(120,120,120,255))
+            tx = rx + avatar_size + gap
+            ty = yy + (row_h - text_h)//2
+            d.text((tx, ty), name, font=font, fill=WHITE)
+            d.text((tx, ty + lh), handle, font=small_font, fill=FADED)
+            yy += row_h + row_gap
+
+    return {"w": box_w, "h": box_h, "render": render}
+
+def avatar_block(draw, username, avatar_img, font, avatar_size):
+    gap = 10
+    tw, _ = measure(draw, username, font)
+    lh = line_height(draw, font)
+    w = avatar_size + gap + tw
+    h = max(avatar_size, lh)
+    rounded = round_avatar(avatar_img, avatar_size) if avatar_img is not None else None
+    def render(im, d, x, y):
+        ay = y + (h - avatar_size)//2
+        if rounded is not None:
+            im.paste(rounded, (x, ay), rounded)
+        else:
+            d.ellipse([x, ay, x+avatar_size, ay+avatar_size], fill=(120,120,120,255))
+        d.text((x + avatar_size + gap, y + (h - lh)//2), username, font=font, fill=WHITE)
+    return {"w": w, "h": h, "render": render}
+
+#*//////////////////////////////////////////////////////////////////////*#
+
+def place(pos, w, h, W, H, padding):
+    if "top" in pos:
+        y = padding
+    elif "bottom" in pos:
+        y = H - padding - h
+    else:
+        y = (H - h)//2
+    if "left" in pos:
+        x = padding
+    elif "right" in pos:
+        x = W - padding - w
+    else:
+        x = (W - w)//2
+    return x, y
+
+def align_for(pos):
+    if "left" in pos:
+        return "left"
+    if "right" in pos:
+        return "right"
+    return "center"
+
+def render_banner(elements, input_path, output_path, fontsize=25, padding=60, avatar_size=64, small_fontsize=None):
+    # elements: list of dicts with a "kind" (text|label|avatar|followers) and a "pos"
+    im = Image.open(input_path).convert("RGBA")
+    draw = ImageDraw.Draw(im)
+    font = load_font(fontsize)
+    small_font = load_font(max(1, small_fontsize or fontsize//2))
+    W, H = im.size
+    bg_padding, corner_radius = 10, 15
+
+    placed = []
+    for e in elements:
+        pos = e["pos"]
+        align = align_for(pos)
+        kind = e["kind"]
+        if kind == "text":
+            block = text_block(draw, e["main"], e.get("small"), font, small_font, e.get("max_width"), align)
+        elif kind == "avatar":
+            block = avatar_block(draw, e["username"], e.get("avatar"), font, avatar_size)
+        elif kind == "followers":
+            block = followers_block(draw, e.get("header", ""), e["followers"], font, small_font, avatar_size, align)
+        elif kind == "label":
+            block = label_block(draw, e["text"], e["color"], font)
+        else:
+            continue
+        x, y = place(pos, block["w"], block["h"], W, H, padding)
+        rect = [x-bg_padding, y-bg_padding, x+block["w"]+bg_padding, y+block["h"]+bg_padding]
+        placed.append((rect, block, x, y))
+
+    overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    for rect, _, _, _ in placed:
+        od.rounded_rectangle(rect, radius=corner_radius, fill=(0, 0, 0, 80))
+    im = Image.alpha_composite(im, overlay)
+
+    draw = ImageDraw.Draw(im)
+    for rect, block, x, y in placed:
+        block["render"](im, draw, x, y)
+
+    if im.size != BANNER_SIZE:
+        im = im.resize(BANNER_SIZE, Image.LANCZOS)
+    im.save(output_path, format="PNG", optimize=False)

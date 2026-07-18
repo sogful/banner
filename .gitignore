@@ -1,0 +1,11 @@
+.env
+.claude/
+
+build/
+*.spec
+twitterbanner.exe
+currentbanner.png
+banner.log
+__pycache__/
+*.pyc
+__pycache__
