@@ -1,4 +1,5 @@
 import threading
+import logging
 import win32con
 import win32gui
 import win32ts
@@ -50,10 +51,13 @@ class Presence:
     def _wndproc(self, hwnd, msg, wparam, lparam):
         if msg == WM_WTSSESSION_CHANGE:
             if wparam == WTS_SESSION_LOCK:
+                logging.info("presence: session locked")
                 self._set(False)
             elif wparam == WTS_SESSION_UNLOCK:
+                logging.info("presence: session unlocked")
                 self._set(True)
         elif msg == win32con.WM_QUERYENDSESSION:
+            logging.info("presence: shutdown/logoff starting")
             self._set(False, blocking=True) # push offline banner before shutdown
             return True # allow the shutdown to proceed
         elif msg == win32con.WM_ENDSESSION:
@@ -69,13 +73,17 @@ class Presence:
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
     def _run(self):
-        wc = win32gui.WNDCLASS()
-        wc.lpszClassName = "TwitterBannerPresence"
-        wc.lpfnWndProc = self._wndproc
-        atom = win32gui.RegisterClass(wc)
-        self._hwnd = win32gui.CreateWindow(atom, "presence", 0, 0, 0, 0, 0, 0, 0, 0, None)
-        win32ts.WTSRegisterSessionNotification(self._hwnd, NOTIFY_FOR_THIS_SESSION)
-        win32gui.PumpMessages()
+        try:
+            wc = win32gui.WNDCLASS()
+            wc.lpszClassName = "TwitterBannerPresence"
+            wc.lpfnWndProc = self._wndproc
+            atom = win32gui.RegisterClass(wc)
+            self._hwnd = win32gui.CreateWindow(atom, "presence", 0, 0, 0, 0, 0, 0, 0, 0, None)
+            win32ts.WTSRegisterSessionNotification(self._hwnd, NOTIFY_FOR_THIS_SESSION)
+            logging.info("presence: session notifications registered")
+            win32gui.PumpMessages()
+        except Exception as e:
+            logging.error(f"presence thread failed: {e}", exc_info=True)
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()

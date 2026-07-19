@@ -3,6 +3,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 from modules import twemoji
 
 BANNER_SIZE = (900, 300) # exact size twitter needs for transparency
+WORK_SIZE = (1500, 500)  # widgets are tuned + supersampled here, then downscaled
+                         # to BANNER_SIZE, so the look is independent of base size
 
 WHITE = (255,255,255,255)
 SMALL_FILL = (255,255,255,200)
@@ -278,6 +280,8 @@ def align_for(pos):
 def render_banner(elements, input_path, output_path, fontsize=25, padding=60, avatar_size=64, small_fontsize=None):
     # elements: list of dicts with a "kind" (text|label|avatar|followers) and a "pos"
     im = Image.open(input_path).convert("RGBA")
+    if im.size != WORK_SIZE:
+        im = im.resize(WORK_SIZE, Image.LANCZOS)
     draw = ImageDraw.Draw(im)
     font = load_font(fontsize)
     small_font = load_font(max(1, small_fontsize or fontsize//2))
@@ -316,11 +320,14 @@ def render_banner(elements, input_path, output_path, fontsize=25, padding=60, av
     if im.size != BANNER_SIZE:
         im = im.resize(BANNER_SIZE, Image.LANCZOS)
     im.save(output_path, format="PNG", optimize=False)
+    return im
 
 def render_offline(input_path, output_path, text, icon_path, fontsize=50, brightness=0.5, icon_height=160):
     # offline takeover: dim the base (rgb only, transparency preserved) and
     # center the offline icon above the text, dropping every other widget
     im = Image.open(input_path).convert("RGBA")
+    if im.size != WORK_SIZE:
+        im = im.resize(WORK_SIZE, Image.LANCZOS)
     r, g, b, a = im.split()
     rgb = ImageEnhance.Brightness(Image.merge("RGB", (r, g, b))).enhance(brightness)
     im = Image.merge("RGBA", (*rgb.split(), a))
@@ -346,3 +353,4 @@ def render_offline(input_path, output_path, text, icon_path, fontsize=50, bright
     if im.size != BANNER_SIZE:
         im = im.resize(BANNER_SIZE, Image.LANCZOS)
     im.save(output_path, format="PNG", optimize=False)
+    return im

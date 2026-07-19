@@ -8,14 +8,17 @@ import threading
 import subprocess
 import configparser
 import random
+import hashlib
 from dotenv import load_dotenv
 from pystray import Icon, Menu, MenuItem
 from modules.weather import get_weather_summary
 from modules.status import get_status_summary
+import webbrowser
 from modules import following as following_mod
 from modules import render
 from modules import cookies as cookies_mod
 from modules import twemoji
+from modules import webui
 from modules.presence import Presence
 
 #*//////////////////////////////////////////////////////////////////////*#
@@ -35,6 +38,18 @@ def load_config():
 def media_path(name):
     return os.path.join(base_dir(), "media", name)
 
+def load_overlay(path):
+    # the saved doodle, sized to the banner, or None
+    if not os.path.exists(path):
+        return None
+    try:
+        im = Image.open(path).convert("RGBA")
+        if im.size != render.BANNER_SIZE:
+            im = im.resize(render.BANNER_SIZE, Image.LANCZOS)
+        return im
+    except Exception:
+        return None
+
 def twitter_creds():
     return {
         "consumer_key": os.getenv("TWITTER_CONSUMER_KEY", ""),
@@ -44,6 +59,7 @@ def twitter_creds():
     }
 
 PRESENCE = None # set in main(), read when building the presence element
+_last_hash = None # skip the upload when the rendered banner is unchanged
 
 #*//////////////////////////////////////////////////////////////////////*#
 
@@ -140,9 +156,12 @@ def runupd():
         output_image = os.path.join(base_dir(), "currentbanner.png")
         fontsize = cfg.getint("banner", "fontsize", fallback=25)
 
+        # currentbanner.png is kept clean (the doodle editor uses it as canvas);
+        # the doodle overlay is composited only into the image we upload
+        upload_image = output_image
         if is_offline(cfg):
             logging.info("presence: offline (banner takeover)")
-            render.render_offline(
+            img = render.render_offline(
                 input_image, output_image,
                 cfg.get("presence", "offline_text", fallback="offline"),
                 media_path(cfg.get("presence", "offline_icon", fallback="offlineicon.png")),
@@ -151,16 +170,29 @@ def runupd():
                 icon_height=cfg.getint("presence", "offline_icon_height", fallback=160),
             )
         else:
-            render.render_banner(
+            img = render.render_banner(
                 build_elements(cfg), input_image, output_image,
                 fontsize=fontsize,
                 padding=cfg.getint("banner", "padding", fallback=60),
                 avatar_size=cfg.getint("banner", "avatar_size", fallback=64),
                 small_fontsize=cfg.getint("banner", "small_fontsize", fallback=fontsize//2),
             )
+            if cfg.getboolean("doodle", "enabled", fallback=True):
+                overlay = load_overlay(media_path("doodle.png"))
+                if overlay is not None:
+                    img = Image.alpha_composite(img, overlay)
+                    upload_image = os.path.join(base_dir(), "uploadbanner.png")
+                    img.save(upload_image, format="PNG", optimize=False)
+
+        global _last_hash
+        digest = hashlib.sha1(img.tobytes()).hexdigest()
+        if digest == _last_hash:
+            logging.info("banner unchanged, skipping update")
+            return True
 
         logging.info("updating banner..")
-        update_twitter_banner(output_image, twitter_creds())
+        update_twitter_banner(upload_image, twitter_creds())
+        _last_hash = digest # only after a successful upload, so failures retry
         return True
     except Exception as e:
         logging.error(f"{e}", exc_info=True)
@@ -195,6 +227,10 @@ def make_tray(script_dir, stop_event, update_event, presence):
         )
         on_exit(icon, item)
 
+    def on_doodle(icon, item):
+        port = load_config().getint("webui", "port", fallback=8731)
+        webbrowser.open(f"http://127.0.0.1:{port}")
+
     def set_status(value):
         def handler(icon, item):
             presence.set_manual(value)
@@ -218,6 +254,7 @@ def make_tray(script_dir, stop_event, update_event, presence):
 
     menu = Menu(
         MenuItem("status", status_menu),
+        MenuItem("doodle editor", on_doodle),
         MenuItem("recompile and reopen", on_recompile),
         MenuItem("update now", on_update_now),
         MenuItem("exit", on_exit),
@@ -236,6 +273,11 @@ def main():
         format='%(asctime)s - %(levelname)s - %(message)s',
         handlers=handlers
     )
+
+    cfg = load_config()
+    if cfg.getboolean("webui", "enabled", fallback=True):
+        webui.start(os.path.join(base_dir(), "currentbanner.png"), media_path("doodle.png"),
+                    port=cfg.getint("webui", "port", fallback=8731))
 
     stop_event = threading.Event()
     update_event = threading.Event() # set on manual "update now" or to wake on exit
