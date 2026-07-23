@@ -39,7 +39,6 @@ def media_path(name):
     return os.path.join(base_dir(), "media", name)
 
 def load_overlay(path):
-    # the saved doodle, sized to the banner, or None
     if not os.path.exists(path):
         return None
     try:
@@ -58,14 +57,12 @@ def twitter_creds():
         "access_token_secret": os.getenv("TWITTER_ACCESS_TOKEN_SECRET", ""),
     }
 
-PRESENCE = None # set in main(), read when building the presence element
-_last_hash = None # skip the upload when the rendered banner is unchanged
+PRESENCE = None
+_last_hash = None
 
 #*//////////////////////////////////////////////////////////////////////*#
 
 def get_cookies(cfg):
-    # prefer fresh cookies pulled from the browser (only readable while it is
-    # closed); cache them to .env and reuse them until the next successful pull
     auth = os.getenv("X_AUTH_TOKEN", "")
     ct0 = os.getenv("X_CT0", "")
     if cfg.getboolean("cookies", "auto_refresh", fallback=True):
@@ -78,8 +75,6 @@ def get_cookies(cfg):
     return auth, ct0
 
 def resolve_followers(cfg, count, source):
-    # live scrape via web-session cookies, else config user + public avatar proxy
-    # returns list of (display_name, @handle, avatar_image)
     auth, ct0 = get_cookies(cfg)
     user_id = os.getenv("TWITTER_ACCESS_TOKEN", "").split("-")[0]
     if auth and ct0:
@@ -127,8 +122,6 @@ def build_elements(cfg):
     return elements
 
 def is_offline(cfg):
-    # presence takes over the whole banner when offline; online = normal widgets.
-    # a manual tray override always applies; auto (pc) detection only when enabled.
     if PRESENCE is None:
         return False
     if PRESENCE.manual is not None:
@@ -156,8 +149,6 @@ def runupd():
         output_image = os.path.join(base_dir(), "currentbanner.png")
         fontsize = cfg.getint("banner", "fontsize", fallback=25)
 
-        # currentbanner.png is kept clean (the doodle editor uses it as canvas);
-        # the doodle overlay is composited only into the image we upload
         upload_image = output_image
         if is_offline(cfg):
             logging.info("presence: offline (banner takeover)")
@@ -192,7 +183,7 @@ def runupd():
 
         logging.info("updating banner..")
         update_twitter_banner(upload_image, twitter_creds())
-        _last_hash = digest # only after a successful upload, so failures retry
+        _last_hash = digest
         return True
     except Exception as e:
         logging.error(f"{e}", exc_info=True)
@@ -208,7 +199,7 @@ def make_tray(script_dir, stop_event, update_event, presence):
     def on_exit(icon, item):
         logging.info("tray: exit")
         stop_event.set()
-        update_event.set() # wake the worker so it can stop
+        update_event.set()
         if presence:
             presence.stop()
         icon.stop()
@@ -216,9 +207,6 @@ def make_tray(script_dir, stop_event, update_event, presence):
     def on_recompile(icon, item):
         logging.info("tray: recompile and reopen")
         recompile = os.path.join(script_dir, "recompile.ps1")
-        # spawn a shell in its own VISIBLE console so the build is watchable.
-        # a onefile exe holds its own file open until fully exited, so the
-        # script waits for us to close, rebuilds from index.py, then relaunches.
         subprocess.Popen(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", recompile],
@@ -235,7 +223,7 @@ def make_tray(script_dir, stop_event, update_event, presence):
         def handler(icon, item):
             presence.set_manual(value)
             logging.info(f"tray: status -> {'auto' if value is None else 'online' if value else 'offline'}")
-            update_event.set() # redraw with the new state
+            update_event.set()
         return handler
 
     status_menu = Menu(
@@ -265,7 +253,6 @@ def main():
     script_dir = base_dir()
     log_file = os.path.join(script_dir, "banner.log")
     handlers = [logging.FileHandler(log_file)]
-    # when run as a windowless exe there's no console, sys.stdout is None
     if sys.stdout is not None:
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(
@@ -280,14 +267,14 @@ def main():
                     port=cfg.getint("webui", "port", fallback=8731))
 
     stop_event = threading.Event()
-    update_event = threading.Event() # set on manual "update now" or to wake on exit
+    update_event = threading.Event()
 
     def on_presence(online, blocking):
         logging.info(f"presence -> {'online' if online else 'offline'}")
         if blocking:
-            runupd() # shutdown/logoff: post the offline banner synchronously
+            runupd() # shutdown/logoff
         else:
-            update_event.set() # lock/unlock: let the worker redraw
+            update_event.set() # lock/unlock
 
     global PRESENCE
     PRESENCE = Presence(on_presence).start()
@@ -298,19 +285,15 @@ def main():
             cfg = load_config()
             interval = cfg.getint("schedule", "interval", fallback=120)
             jitter = cfg.getint("schedule", "jitter", fallback=45)
-            # interval +- random jitter to look less botlike; never below the
-            # ~30s api ceiling (30 updates / 15min window)
             wait = max(30, interval + random.uniform(-jitter, jitter))
             logging.info(f"done, next update in {int(wait)}s..")
-            update_event.wait(timeout=wait) # wakes early on manual update / exit
+            update_event.wait(timeout=wait)
             if stop_event.is_set():
                 break
             update_event.clear()
             runupd()
 
     threading.Thread(target=worker, daemon=True).start()
-
-    # tray runs on the main thread and blocks until "exit" stops it
     make_tray(script_dir, stop_event, update_event, PRESENCE).run()
 
 if __name__ == "__main__":

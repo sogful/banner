@@ -4,10 +4,6 @@ import win32con
 import win32gui
 import win32ts
 
-# online/offline presence driven by windows session events: locking (WIN+L)
-# goes offline, unlocking goes back online, and a shutdown/logoff goes offline
-# with a blocking final update so the offline banner posts before we die.
-
 WM_WTSSESSION_CHANGE = 0x02B1
 WTS_SESSION_LOCK = 0x7
 WTS_SESSION_UNLOCK = 0x8

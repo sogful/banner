@@ -1,0 +1,66 @@
+; module positions: top-left, top-right, bottom-right, bottom-left, middle
+
+[location]
+lat = 69.696
+lon = 96.969
+
+[schedule]
+; going under ~35s risks 429s so uhh don't get too crazy
+interval = 240
+jitter = 45
+
+[banner]
+fontsize = 25
+small_fontsize = 15
+padding = 60
+avatar_size = 48
+timezone_offset = 2
+timezone_label = GMT+12
+
+[media]
+base_image = base.png
+icon = icon.png
+
+[emoji]
+enabled = true
+; set a proper path here to the svgs
+twemoji_dir = C:\Users\Chud\twemoji 
+system_font = C:\Windows\Fonts\seguiemj.ttf
+
+[cookies]
+auto_refresh = true
+; if you want automatic twitter cookie replenishment, set the chromium profile path here
+helium_profile = C:\Users\Chud\AppData\Local\imput\Helium\User Data
+
+[weather]
+enabled = false
+position = top-left
+
+[status]
+enabled = true
+position = top-right
+user = meow
+max_width = 500
+
+[followers]
+enabled = true
+position = top-left
+header = my latest followers:
+count = 5
+# all / verified / known (mutuals!)
+source = all
+user = twitterusername
+
+[webui]
+enabled = true
+port = 8731
+[doodle]
+enabled = true
+
+[presence]
+enabled = true
+offline_text = offline
+offline_icon = offlineicon.png
+offline_icon_height = 160
+offline_fontsize = 50
+offline_brightness = 0.5

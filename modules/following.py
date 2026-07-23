@@ -7,20 +7,14 @@ from io import BytesIO
 import requests
 from PIL import Image
 
-# the "latest following" needs X's private graphql Following endpoint, which is
-# gated to a logged-in web session (auth_token + ct0 cookies) - oauth1 app keys
-# cannot reach it. so we use the web bearer + cookie scheme (see emusks docs).
-# without cookies we fall back to a config username with a public avatar proxy.
-
+# omg leaked............
 WEB_BEARER = ("AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs"
               "%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA")
-# x rotates this query id; override via X_FOLLOWING_QID in .env when it 404s
-# (find the current one at x.com main.js -> operationName:"Following").
+
 FOLLOWING_QID = os.getenv("X_FOLLOWING_QID", "PEIBUtChvR2i_NZCxbK3fA")
 GQL_BASE = "https://x.com/i/api/graphql"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
-# required or the endpoint 400s; verbatim from the query registry
 FEATURES = {
     "rweb_video_screen_enabled": True, "profile_label_improvements_pcf_label_in_post_enabled": True,
     "responsive_web_profile_redirect_enabled": True, "rweb_tipjar_consumption_enabled": True,
@@ -50,7 +44,6 @@ FEATURES = {
 #*//////////////////////////////////////////////////////////////////////*#
 
 def _walk_users(node):
-    # recursively find every user_results.result under the timeline instructions
     found = []
     if isinstance(node, dict):
         if "user_results" in node and isinstance(node["user_results"], dict):
@@ -72,12 +65,9 @@ def _user_fields(res):
     name = core.get("name") or legacy.get("name") or username
     url = avatar.get("image_url") or legacy.get("profile_image_url_https")
     if url:
-        url = url.replace("_normal.", "_400x400.") # bigger than the 48px _normal
+        url = url.replace("_normal.", "_400x400.")
     return username, name, url
 
-# "all" is the real followers list. x gates it behind a valid
-# x-client-transaction-id (the others aren't gated and work with a dummy one).
-# override any query id via env when x rotates it (see x.com main.js).
 FOLLOWER_SOURCES = {
     "all":      {"op": "Followers", "qid": os.getenv("X_FOLLOWERS_QID", "18SNsfvwgu2CYIweeUVHAw"),
                  "txid": True, "vars": {"withGrokTranslatedBio": True}},
@@ -87,8 +77,6 @@ FOLLOWER_SOURCES = {
                  "txid": False, "vars": {}},
 }
 
-# generating a transaction id parses two fetched files; cache that context and
-# reuse it (the derived txid itself is cheap and time-stamped per call)
 _ct = {"obj": None, "ts": 0.0}
 _CT_TTL = 1800
 
@@ -107,7 +95,6 @@ def _transaction_id(method, path, auth_token, ct0):
     return _ct["obj"].generate_transaction_id(method=method, path=path)
 
 def _fetch_users(user_id, auth_token, ct0, qid, op, count, need_txid=False, extra_vars=None):
-    # returns [(username, name, avatar_url), ...] newest-first for a timeline op
     if not (user_id and auth_token and ct0):
         return []
     variables = {"userId": str(user_id), "count": max(count, 20), "includePromotedContent": False}
@@ -147,7 +134,7 @@ def latest_followers(user_id, auth_token, ct0, count=3, source="all"):
         if users:
             return users[:count]
     except Exception as e:
-        if source == "all": # txid path is the fragile one; degrade to verified
+        if source == "all":
             logging.warning(f"followers 'all' failed ({e}); falling back to verified")
             v = FOLLOWER_SOURCES["verified"]
             return _fetch_users(user_id, auth_token, ct0, v["qid"], v["op"], count)[:count]

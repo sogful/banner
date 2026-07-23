@@ -2,17 +2,13 @@ import os
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
 
-# renders emoji as images: twemoji svgs (rasterized via cairosvg, cached to
-# disk) by default, falling back to a system color-emoji font for anything not
-# in the twemoji set or if rasterizing is unavailable.
-
 enabled = True
-_twemoji_dir = "H:/Users/Admin/Downloads/twemoji"
+_twemoji_dir = "H:/Users/Admin/Downloads/twemoji" # you might need to adjust the path here too!!!!
 _cache_dir = None
 _system_font = "C:/Windows/Fonts/seguiemj.ttf"
-_BASE = 136 # resolution emoji are rasterized/cached at, then resized per use
+_BASE = 136
 
-_mem = {} # (key, size) -> PIL image or None
+_mem = {}
 
 def configure(twemoji_dir=None, cache_dir=None, system_font=None, on=True):
     global enabled, _twemoji_dir, _cache_dir, _system_font
@@ -29,7 +25,6 @@ def configure(twemoji_dir=None, cache_dir=None, system_font=None, on=True):
             pass
 
 def segments(text):
-    # ordered list of ("text", str) and ("emoji", str) runs
     if not text or text.isascii():
         return [("text", text)]
     try:
@@ -54,7 +49,7 @@ def _key(s):
     return "-".join(f"{ord(c):x}" for c in s)
 
 def _from_twemoji(emoji_str, key):
-    for name in (key, key.replace("-fe0f", "")): # exact, then variation-selector stripped
+    for name in (key, key.replace("-fe0f", "")):
         svg = os.path.join(_twemoji_dir, name + ".svg")
         if os.path.exists(svg):
             try:
@@ -89,7 +84,6 @@ def _from_system(emoji_str):
         return None
 
 def emoji_image(emoji_str, size):
-    # returns an RGBA image of the emoji at size x size, or None
     key = _key(emoji_str)
     ck = (key, size)
     if ck in _mem:

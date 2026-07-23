@@ -4,18 +4,15 @@ import threading
 import logging
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# tiny localhost editor: draw / erase / add + delete text over the current
-# banner, save -> writes media/doodle.png which the next update composites on.
-
 _paths = {"banner": None, "doodle": None}
 
 PAGE = """<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>banner doodle</title>
+<title>banner doodle thing</title>
 <style>
-body {margin: 0; background: #15171a; color: #e6e6e6; font-family: Arial, sans-serif}
+body {margin: 0}
 .bar {display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px}
 .bar button, .bar label {background: #262a30; color: #e6e6e6; border: 1px solid #3a3f47;
   border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px}
@@ -31,18 +28,17 @@ body {margin: 0; background: #15171a; color: #e6e6e6; font-family: Arial, sans-s
 </head>
 <body>
 <div class="bar">
-  <button class="tool on" data-tool="pen">pen</button>
-  <button class="tool" data-tool="eraser">eraser</button>
-  <button class="tool" data-tool="text">add text</button>
-  <button class="tool" data-tool="deltext">del text</button>
-  <label>color <input class="color" type="color" value="#ff3b3b"></label>
+  <button class="tool on" data-tool="pen">draw!</button>
+  <button class="tool" data-tool="eraser">erase!</button>
+  <button class="tool" data-tool="text">add text!</button>
+  <button class="tool" data-tool="deltext">remove text</button>
+  <label>color <input class="color" type="color" value="#ffffff"></label>
   <label>size <input class="size" type="range" min="1" max="40" value="6"></label>
   <label>text <input class="tsize" type="range" min="10" max="120" value="32"></label>
   <button class="refresh">refresh bg</button>
   <button class="save">save</button>
   <button class="clear">clear</button>
 </div>
-<div class="hint">draws onto the banner on the next update. bg may be a little outdated.</div>
 <div class="stage">
   <img class="bg" src="/banner.png">
   <canvas class="strokes" width="900" height="300"></canvas>
@@ -54,7 +50,7 @@ const bw=900, bh=300
 const q=s=>document.querySelector(s)
 const strokes=q(".strokes"), texts=q(".texts")
 const sctx=strokes.getContext("2d"), tctx=texts.getContext("2d")
-let tool="pen", color="#ff3b3b", size=6, tsize=32
+let tool="pen", color="#ffffff", size=6, tsize=32
 let drawing=false, last=null, textobjs=[]
 
 function pos(e){
@@ -120,7 +116,7 @@ const d=new Image(); d.onload=()=>sctx.drawImage(d,0,0,bw,bh); d.src="/doodle.pn
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
-        pass # keep the console quiet
+        pass
 
     def _send(self, code, ctype, body):
         self.send_response(code)

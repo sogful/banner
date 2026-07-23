@@ -2,9 +2,8 @@ import re
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 from modules import twemoji
 
-BANNER_SIZE = (900, 300) # exact size twitter needs for transparency
-WORK_SIZE = (1500, 500)  # widgets are tuned + supersampled here, then downscaled
-                         # to BANNER_SIZE, so the look is independent of base size
+BANNER_SIZE = (900, 300) # exact size twitter needs for transparency!
+WORK_SIZE = (1500, 500) # whatever the size of the existing banner image is for downscaling
 
 WHITE = (255,255,255,255)
 SMALL_FILL = (255,255,255,200)
@@ -46,7 +45,6 @@ def _measure_plain(draw, text, fnt):
         return draw.textsize(text, font=fnt)
 
 def measure(draw, text, fnt):
-    # emoji count as square advances (font size) so wrapping/boxes stay correct
     if not twemoji.enabled or text.isascii():
         return _measure_plain(draw, text, fnt)
     w, h, es = 0, 0, fnt.size
@@ -59,7 +57,6 @@ def measure(draw, text, fnt):
     return w, h
 
 def draw_rich(im, d, x, y, text, fnt, fill):
-    # draw text with emoji rendered as pasted images, matching measure()'s widths
     if not twemoji.enabled or text.isascii():
         d.text((x, y), text, font=fnt, fill=fill)
         return
@@ -91,7 +88,6 @@ def ascent(draw, fnt):
         return measure(draw, "Ay", fnt)[1]
 
 def to_words(text):
-    # (word, is_link) tokens; <a> inner text becomes link words, "\n" a break
     runs, pos = [], 0
     for m in link_re.finditer(text):
         if m.start() > pos:
@@ -147,8 +143,8 @@ def round_avatar(img, size):
 
 #*//////////////////////////////////////////////////////////////////////*#
 
-GAP = 5      # between main and small block
-LINE_GAP = 2 # between wrapped lines
+GAP = 5
+LINE_GAP = 2
 
 def text_block(draw, main, small, font, small_font, max_width, align):
     main_lines, main_sw = wrap_words(draw, main, font, max_width)
@@ -192,15 +188,14 @@ def label_block(draw, text, color, font):
     return {"w": w, "h": h, "render": render}
 
 def followers_block(draw, header, followers, font, small_font, avatar_size, align):
-    # header line, then one [avatar][name / @handle] row per follower
-    gap = 8      # avatar to text
-    row_gap = 6  # between rows
+    gap = 8 # avatar to text
+    row_gap = 6 # between rows
     lh = line_height(draw, font)
     slh = line_height(draw, small_font)
     text_h = lh + slh
     row_h = max(avatar_size, text_h)
 
-    name_cap = 360 # draw px, so one long name cannot blow out the banner
+    name_cap = 360 # draw px
     header_w = measure(draw, header, font)[0] if header else 0
     header_h = lh if header else 0
     rows = []
@@ -278,7 +273,6 @@ def align_for(pos):
     return "center"
 
 def render_banner(elements, input_path, output_path, fontsize=25, padding=60, avatar_size=64, small_fontsize=None):
-    # elements: list of dicts with a "kind" (text|label|avatar|followers) and a "pos"
     im = Image.open(input_path).convert("RGBA")
     if im.size != WORK_SIZE:
         im = im.resize(WORK_SIZE, Image.LANCZOS)
@@ -323,8 +317,6 @@ def render_banner(elements, input_path, output_path, fontsize=25, padding=60, av
     return im
 
 def render_offline(input_path, output_path, text, icon_path, fontsize=50, brightness=0.5, icon_height=160):
-    # offline takeover: dim the base (rgb only, transparency preserved) and
-    # center the offline icon above the text, dropping every other widget
     im = Image.open(input_path).convert("RGBA")
     if im.size != WORK_SIZE:
         im = im.resize(WORK_SIZE, Image.LANCZOS)

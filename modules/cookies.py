@@ -10,11 +10,6 @@ import win32file
 import win32con
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-# reads + decrypts x.com auth_token/ct0 from a chromium profile (helium). the
-# cookie db is held with an exclusive lock while the browser runs, so this only
-# succeeds when it is closed (e.g. at login before you open it). callers should
-# treat a None return as "keep the current cookies".
-
 DEFAULT_PROFILE = r"C:\Users\Admin\AppData\Local\imput\Helium\User Data"
 
 def _aes_key(user_data):
@@ -28,8 +23,6 @@ def _decrypt(blob, key):
     return win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1]
 
 def _copy_locked(src, dst):
-    # shared-handle copy for a file another process opened; still fails if that
-    # process holds it exclusively (which chromium does for the live cookie db)
     h = win32file.CreateFile(
         src, win32con.GENERIC_READ,
         win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE | win32con.FILE_SHARE_DELETE,
@@ -45,7 +38,6 @@ def _copy_locked(src, dst):
         h.Close()
 
 def _clean(name, raw):
-    # chromium may prefix a 32-byte domain hash; auth_token is 40 hex, ct0 ~160
     for cand in (raw, raw[32:]):
         try:
             s = cand.decode("ascii")
@@ -60,7 +52,6 @@ def _clean(name, raw):
     return None
 
 def read_x_cookies(user_data=DEFAULT_PROFILE):
-    # returns (auth_token, ct0) or None if unreadable (browser open / no profile)
     try:
         key = _aes_key(user_data)
         src = os.path.join(user_data, "Default", "Network", "Cookies")
@@ -91,7 +82,6 @@ def read_x_cookies(user_data=DEFAULT_PROFILE):
     return None
 
 def persist_env(env_path, auth_token, ct0):
-    # rewrite X_AUTH_TOKEN / X_CT0 in .env and the live process env
     lines = open(env_path, encoding="utf8").read().splitlines() if os.path.exists(env_path) else []
     seen = {"X_AUTH_TOKEN": False, "X_CT0": False}
     for i, ln in enumerate(lines):
