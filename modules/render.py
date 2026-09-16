@@ -35,6 +35,82 @@ def load_font(size):
             continue
     return ImageFont.load_default()
 
+FALLBACK_FONTS = [
+    "C:/Windows/Fonts/segoeui.ttf",   # latin-ext / cyrillic / greek
+    "C:/Windows/Fonts/YuGothR.ttc",   # japanese
+    "C:/Windows/Fonts/malgun.ttf",    # korean
+    "C:/Windows/Fonts/msyh.ttc",      # simplified chinese
+    "C:/Windows/Fonts/Nirmala.ttf",   # indic
+    "C:/Windows/Fonts/seguisym.ttf",  # misc symbols
+]
+
+_cmaps = {}      # font path -> set of covered codepoints
+_font_cache = {} # (path, size) -> ImageFont
+_primary = []    # cached primary font path
+
+def _cmap(path):
+    if path not in _cmaps:
+        cps = set()
+        try:
+            from fontTools.ttLib import TTFont
+            f = TTFont(path, fontNumber=0, lazy=True)
+            for t in f["cmap"].tables:
+                cps.update(t.cmap.keys())
+            f.close()
+        except Exception:
+            pass
+        _cmaps[path] = cps
+    return _cmaps[path]
+
+def _font_at(path, size):
+    k = (path, size)
+    if k not in _font_cache:
+        try:
+            _font_cache[k] = ImageFont.truetype(path, size)
+        except (OSError, IOError):
+            _font_cache[k] = None
+    return _font_cache[k]
+
+def primary_path():
+    if not _primary:
+        _primary.append(None)
+        for p in FONT_PATHS + SYSTEM_FONTS:
+            try:
+                ImageFont.truetype(p, 10)
+                _primary[0] = p
+                break
+            except (OSError, IOError):
+                continue
+    return _primary[0]
+
+def font_runs(text, primary_font):
+    # split text into (substring, font) runs, swapping in a fallback font for
+    # any character the main font cannot render
+    ppath = primary_path()
+    size = primary_font.size
+    runs, cur, curf = [], "", None
+    for ch in text:
+        cp = ord(ch)
+        if ch in (" ", "\n") or ppath is None or cp in _cmap(ppath):
+            f = primary_font
+        else:
+            f = primary_font
+            for path in FALLBACK_FONTS:
+                if cp in _cmap(path):
+                    alt = _font_at(path, size)
+                    if alt is not None:
+                        f = alt
+                    break
+        if curf is None:
+            cur, curf = ch, f
+        elif f is curf:
+            cur += ch
+        else:
+            runs.append((cur, curf)); cur, curf = ch, f
+    if cur:
+        runs.append((cur, curf))
+    return runs
+
 #*//////////////////////////////////////////////////////////////////////*#
 
 def _measure_plain(draw, text, fnt):
@@ -45,25 +121,28 @@ def _measure_plain(draw, text, fnt):
         return draw.textsize(text, font=fnt)
 
 def measure(draw, text, fnt):
-    if not twemoji.enabled or text.isascii():
+    if text.isascii():
         return _measure_plain(draw, text, fnt)
     w, h, es = 0, 0, fnt.size
-    for kind, val in twemoji.segments(text):
+    segs = twemoji.segments(text) if twemoji.enabled else [("text", text)]
+    for kind, val in segs:
         if kind == "emoji":
             w += es; h = max(h, es)
         elif val:
-            tw, th = _measure_plain(draw, val, fnt)
-            w += tw; h = max(h, th)
+            for rt, rf in font_runs(val, fnt): # per-script font fallback
+                tw, th = _measure_plain(draw, rt, rf)
+                w += tw; h = max(h, th)
     return w, h
 
 def draw_rich(im, d, x, y, text, fnt, fill):
-    if not twemoji.enabled or text.isascii():
+    if text.isascii():
         d.text((x, y), text, font=fnt, fill=fill)
         return
     es = fnt.size
     ey = y + max(0, (line_height(d, fnt) - es)//2)
     cx = x
-    for kind, val in twemoji.segments(text):
+    segs = twemoji.segments(text) if twemoji.enabled else [("text", text)]
+    for kind, val in segs:
         if kind == "emoji":
             img = twemoji.emoji_image(val, es)
             if img is not None:
@@ -72,8 +151,9 @@ def draw_rich(im, d, x, y, text, fnt, fill):
                 d.text((cx, y), val, font=fnt, fill=fill)
             cx += es
         elif val:
-            d.text((cx, y), val, font=fnt, fill=fill)
-            cx += _measure_plain(d, val, fnt)[0]
+            for rt, rf in font_runs(val, fnt):
+                d.text((cx, y), rt, font=rf, fill=fill)
+                cx += _measure_plain(d, rt, rf)[0]
 
 def line_height(draw, fnt):
     try:

@@ -8,11 +8,21 @@ Push-Location $root
 try {
     python -m PyInstaller `
         --noconfirm `
+        --clean `
         --onefile `
         --noconsole `
         --name "twitterbanner" `
         --collect-submodules x_client_transaction `
+        --hidden-import fontTools.ttLib.tables._c_m_a_p `
         --collect-all emoji `
+        --exclude-module numpy `
+        --exclude-module IPython `
+        --exclude-module matplotlib `
+        --exclude-module black `
+        --exclude-module jedi `
+        --exclude-module nbformat `
+        --exclude-module jsonschema `
+        --exclude-module pytest `
         --icon "$iconfile" `
         --version-file "$verfile" `
         --distpath "$root" `
