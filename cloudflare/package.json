@@ -1,0 +1,7 @@
+{
+    "name": "banner-presence",
+    "private": true,
+    "type": "module",
+    "scripts": {"test": "node --test check.mjs", "deploy": "wrangler deploy"},
+    "dependencies": {"@resvg/resvg-wasm": "2.6.2"}
+}

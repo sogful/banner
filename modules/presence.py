@@ -3,6 +3,7 @@ import logging
 import win32con
 import win32gui
 import win32ts
+import ctypes
 
 WM_WTSSESSION_CHANGE = 0x02B1
 WTS_SESSION_LOCK = 0x7
@@ -15,7 +16,7 @@ class Presence:
     # synchronously, since the process is about to exit.
     def __init__(self, on_change):
         self.on_change = on_change
-        self._online = True     # auto state from session events
+        self._online = self.unlocked()
         self._manual = None     # None = follow pc, True/False = forced from tray
         self._lock = threading.Lock()
         self._hwnd = None
@@ -33,6 +34,25 @@ class Presence:
     def set_manual(self, value): # True (online) / False (offline) / None (auto)
         with self._lock:
             self._manual = value
+
+    @staticmethod
+    def unlocked():
+        user = ctypes.windll.user32
+        user.OpenInputDesktop.restype = ctypes.c_void_p
+        handle = user.OpenInputDesktop(0, False, 1)
+        if not handle:
+            return False
+        try:
+            name = ctypes.create_unicode_buffer(256)
+            needed = ctypes.c_ulong()
+            user.GetUserObjectInformationW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+                                                      ctypes.c_ulong, ctypes.c_void_p]
+            if user.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed)):
+                return name.value.lower() == "default"
+            return False
+        finally:
+            user.CloseDesktop.argtypes = [ctypes.c_void_p]
+            user.CloseDesktop(handle)
 
     def _set(self, online, blocking=False):
         with self._lock:
@@ -52,6 +72,11 @@ class Presence:
             elif wparam == WTS_SESSION_UNLOCK:
                 logging.info("presence: session unlocked")
                 self._set(True)
+        elif msg == 0x0218:
+            if wparam == 4:
+                self._set(False)
+            elif wparam in (7, 18):
+                self._set(self.unlocked())
         elif msg == win32con.WM_QUERYENDSESSION:
             logging.info("presence: shutdown/logoff starting")
             self._set(False, blocking=True) # push offline banner before shutdown

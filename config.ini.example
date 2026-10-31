@@ -13,7 +13,7 @@ jitter = 45
 fontsize = 25
 small_fontsize = 15
 padding = 60
-avatar_size = 48
+avatar_size = 26
 timezone_offset = 2
 timezone_label = GMT+12
 
@@ -46,7 +46,7 @@ max_width = 500
 enabled = true
 position = top-left
 header = my latest followers:
-count = 5
+count = 8
 # all / verified / known (mutuals!)
 source = all
 user = twitterusername
@@ -59,8 +59,11 @@ enabled = true
 
 [presence]
 enabled = true
-offline_text = offline
-offline_icon = offlineicon.png
-offline_icon_height = 160
-offline_fontsize = 50
-offline_brightness = 0.5
+
+[activity]
+enabled = true
+owner = sogful
+organizations = ssoggycat
+roots = C:\Users\Admin\Documents\GitHub
+hours = 48
+interval = 1800

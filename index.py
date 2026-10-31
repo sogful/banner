@@ -20,6 +20,10 @@ from modules import cookies as cookies_mod
 from modules import twemoji
 from modules import webui
 from modules.presence import Presence
+from modules.activity import activity
+from modules.cloud import cloud, png
+from modules import feed
+from pathlib import Path
 
 #*//////////////////////////////////////////////////////////////////////*#
 
@@ -59,6 +63,9 @@ def twitter_creds():
 
 PRESENCE = None
 _last_hash = None
+cloudclient = None
+repoactivity = None
+updatelock = threading.Lock()
 
 #*//////////////////////////////////////////////////////////////////////*#
 
@@ -111,13 +118,25 @@ def build_elements(cfg):
         logging.info(f"status: {main}")
 
     if cfg.getboolean("followers", "enabled", fallback=True):
-        count = cfg.getint("followers", "count", fallback=3)
+        count = cfg.getint("followers", "count", fallback=8)
         source = cfg.get("followers", "source", fallback="all")
         followers = resolve_followers(cfg, count, source)
         elements.append({"kind": "followers", "pos": cfg.get("followers", "position", fallback="top-left"),
                          "header": cfg.get("followers", "header", fallback="latest followers:"),
                          "followers": followers})
         logging.info(f"followers: {[h for _, h, _ in followers]}")
+
+    if cfg.getboolean("activity", "enabled", fallback=True):
+        global repoactivity
+        if repoactivity is None:
+            repoactivity = activity(base_dir())
+        names = repoactivity.recent(cfg)
+        if names:
+            with repoactivity.lock:
+                expiries = {name: repoactivity.data["edited"].get(name, 0) * 1000
+                            + cfg.getint("activity", "hours", fallback=48) * 3600000 for name in names}
+            elements.append({"kind": "projects", "pos": "bottom-right", "names": names,
+                             "icon": media_path("seth.png"), "expires": expiries})
 
     return elements
 
@@ -133,10 +152,17 @@ def update_twitter_banner(banner_image_path, tw):
         tw.get("consumer_key"), tw.get("consumer_secret"),
         tw.get("access_token"), tw.get("access_token_secret"),
     )
-    api = tweepy.API(auth)
+    api = tweepy.API(auth, host="api.x.com", upload_host="upload.x.com", timeout=25)
     api.update_profile_banner(filename=banner_image_path)
 
+#//////////////////////////////////////////////////////////////////////#
+
 def runupd():
+    with updatelock:
+        return update()
+
+
+def update():
     try:
         cfg = load_config()
         twemoji.configure(
@@ -149,41 +175,45 @@ def runupd():
         output_image = os.path.join(base_dir(), "currentbanner.png")
         fontsize = cfg.getint("banner", "fontsize", fallback=25)
 
-        upload_image = output_image
-        if is_offline(cfg):
-            logging.info("presence: offline (banner takeover)")
-            img = render.render_offline(
-                input_image, output_image,
-                cfg.get("presence", "offline_text", fallback="offline"),
-                media_path(cfg.get("presence", "offline_icon", fallback="offlineicon.png")),
-                fontsize=cfg.getint("presence", "offline_fontsize", fallback=fontsize*2),
-                brightness=cfg.getfloat("presence", "offline_brightness", fallback=0.5),
-                icon_height=cfg.getint("presence", "offline_icon_height", fallback=160),
-            )
-        else:
+        if cloudclient and cloudclient.enabled:
+            cloudclient.pull(base_dir())
+        doodlerevision = cloudclient.doodlerevision if cloudclient else 0
+        elements = build_elements(cfg)
+        variants = {}
+        selected = "offline" if is_offline(cfg) else "pc"
+        upload_image = os.path.join(base_dir(), "uploadbanner.png")
+        for state, label in (("pc", "online (pc)"), ("mobile", "online (mobile)"), ("offline", "offline")):
+            contents = elements + [{"kind": "presence", "pos": "bottom-middle", "text": label}]
             img = render.render_banner(
-                build_elements(cfg), input_image, output_image,
+                contents, input_image, output_image,
                 fontsize=fontsize,
                 padding=cfg.getint("banner", "padding", fallback=60),
-                avatar_size=cfg.getint("banner", "avatar_size", fallback=64),
+                avatar_size=cfg.getint("banner", "avatar_size", fallback=26),
                 small_fontsize=cfg.getint("banner", "small_fontsize", fallback=fontsize//2),
+                doodle=media_path("doodle.png") if cfg.getboolean("doodle", "enabled", fallback=True) else None,
+                overlay=os.path.join(base_dir(), ".claude", "overlays.png") if state == selected else None,
             )
-            if cfg.getboolean("doodle", "enabled", fallback=True):
-                overlay = load_overlay(media_path("doodle.png"))
-                if overlay is not None:
-                    img = Image.alpha_composite(img, overlay)
-                    upload_image = os.path.join(base_dir(), "uploadbanner.png")
-                    img.save(upload_image, format="PNG", optimize=False)
+            variants[state] = png(img)
+        Path(output_image).write_bytes(variants[selected])
+        Path(upload_image).write_bytes(variants[selected])
 
-        global _last_hash
-        digest = hashlib.sha1(img.tobytes()).hexdigest()
-        if digest == _last_hash:
-            logging.info("banner unchanged, skipping update")
+        if cloudclient and cloudclient.enabled:
+            auth, ctzero = get_cookies(cfg)
+            model, fonts = feed.model(cfg, elements, base_dir(), auth, ctzero)
+            result = cloudclient.sync(base_dir(), variants, not is_offline(cfg),
+                                      PRESENCE.manual if PRESENCE else None, model=model, fonts=fonts, revision=doodlerevision)
+            Path(output_image).write_bytes(variants[result["status"]])
+            Path(upload_image).write_bytes(variants[result["status"]])
             return True
 
-        logging.info("updating banner..")
-        update_twitter_banner(upload_image, twitter_creds())
-        _last_hash = digest
+        global _last_hash
+        digest = hashlib.sha1(variants[selected]).hexdigest()
+        if digest == _last_hash:
+            logging.info("banner unchanged, skipping update")
+        else:
+            logging.info("updating banner..")
+            update_twitter_banner(upload_image, twitter_creds())
+            _last_hash = digest
         return True
     except Exception as e:
         logging.error(f"{e}", exc_info=True)
@@ -202,6 +232,11 @@ def make_tray(script_dir, stop_event, update_event, presence):
         update_event.set()
         if presence:
             presence.stop()
+        if cloudclient and cloudclient.enabled:
+            try:
+                cloudclient.heartbeat(False)
+            except Exception:
+                logging.exception("could not send exit presence")
         icon.stop()
 
     def on_recompile(icon, item):
@@ -227,7 +262,7 @@ def make_tray(script_dir, stop_event, update_event, presence):
         return handler
 
     status_menu = Menu(
-        MenuItem("auto (follow pc)", set_status(None), radio=True,
+        MenuItem("auto (pc / mobile)", set_status(None), radio=True,
                  checked=lambda i: presence.manual is None),
         MenuItem("online", set_status(True), radio=True,
                  checked=lambda i: presence.manual is True),
@@ -261,23 +296,42 @@ def main():
         handlers=handlers
     )
 
+    global cloudclient
+    cloudclient = cloud()
     cfg = load_config()
     if cfg.getboolean("webui", "enabled", fallback=True):
-        webui.start(os.path.join(base_dir(), "currentbanner.png"), media_path("doodle.png"),
-                    port=cfg.getint("webui", "port", fallback=8731))
+        webui.start(media_path(cfg.get("media", "base_image", fallback="base.png")), media_path("doodle.png"),
+                    port=cfg.getint("webui", "port", fallback=8731),
+                    overlay_path=os.path.join(base_dir(), ".claude", "overlays.png"), client=cloudclient)
 
     stop_event = threading.Event()
     update_event = threading.Event()
 
     def on_presence(online, blocking):
         logging.info(f"presence -> {'online' if online else 'offline'}")
-        if blocking:
-            runupd() # shutdown/logoff
-        else:
-            update_event.set() # lock/unlock
+        if cloudclient.enabled:
+            def notify():
+                try:
+                    cloudclient.heartbeat(online, PRESENCE.manual if PRESENCE else None)
+                except Exception:
+                    logging.exception("cloud presence failed")
+            threading.Thread(target=notify, daemon=True).start()
+        elif not blocking:
+            update_event.set()
 
     global PRESENCE
     PRESENCE = Presence(on_presence).start()
+
+    def heartbeat():
+        while not stop_event.is_set():
+            if cloudclient.enabled:
+                try:
+                    cloudclient.heartbeat(PRESENCE.online, PRESENCE.manual)
+                except Exception:
+                    logging.exception("cloud heartbeat failed")
+            stop_event.wait(30)
+
+    threading.Thread(target=heartbeat, daemon=True).start()
 
     def worker():
         runupd()

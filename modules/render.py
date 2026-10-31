@@ -1,6 +1,7 @@
 import re
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 from modules import twemoji
+from pathlib import Path
 
 BANNER_SIZE = (900, 300) # exact size twitter needs for transparency!
 WORK_SIZE = (1500, 500) # whatever the size of the existing banner image is for downscaling
@@ -268,21 +269,21 @@ def label_block(draw, text, color, font):
     return {"w": w, "h": h, "render": render}
 
 def followers_block(draw, header, followers, font, small_font, avatar_size, align):
-    gap = 8 # avatar to text
-    row_gap = 6 # between rows
+    gap = 8
+    row_gap = 3
     lh = line_height(draw, font)
     slh = line_height(draw, small_font)
-    text_h = lh + slh
+    text_h = max(lh, slh)
     row_h = max(avatar_size, text_h)
 
-    name_cap = 360 # draw px
+    name_cap = 210
     header_w = measure(draw, header, font)[0] if header else 0
     header_h = lh if header else 0
     rows = []
     for name, handle, img in followers:
         name = truncate(draw, name, font, name_cap)
-        handle = truncate(draw, handle, small_font, name_cap)
-        tw = max(measure(draw, name, font)[0], measure(draw, handle, small_font)[0])
+        handle = truncate(draw, handle, small_font, 180)
+        tw = measure(draw, name, font)[0] + gap + measure(draw, handle, small_font)[0]
         rows.append((name, handle, img, avatar_size + gap + tw))
     box_w = max([header_w] + [rw for *_, rw in rows]) if (header or rows) else 0
     box_h = header_h + (row_gap if header and rows else 0) \
@@ -307,10 +308,37 @@ def followers_block(draw, header, followers, font, small_font, avatar_size, alig
             tx = rx + avatar_size + gap
             ty = yy + (row_h - text_h)//2
             draw_rich(im, d, tx, ty, name, font, WHITE)
-            draw_rich(im, d, tx, ty + lh, handle, small_font, SMALL_FILL)
+            handleleft = tx + measure(d, name, font)[0] + gap
+            handletop = ty + ascent(d, font) - ascent(d, small_font)
+            draw_rich(im, d, handleleft, handletop, handle, small_font, SMALL_FILL)
             yy += row_h + row_gap
 
     return {"w": box_w, "h": box_h, "render": render}
+
+#//////////////////////////////////////////////////////////////////////#
+
+def projects(draw, names, iconpath, font, smallfont, maxwidth=420):
+    headings = ["currently", "working on"]
+    icon = Image.open(iconpath).convert("RGBA")
+    icon = icon.resize((55, 55), Image.Resampling.NEAREST)
+    titlewidth = max(measure(draw, heading, font)[0] for heading in headings) + icon.width + 8
+    rows = [truncate(draw, "@" + (name if "/" in name else "sogful/" + name).lstrip("@"), smallfont, maxwidth) for name in names]
+    width = max([titlewidth] + [measure(draw, row, smallfont)[0] for row in rows])
+    titleheight = max(icon.height, line_height(draw, font) * 2)
+    height = titleheight + 6 + len(rows) * (line_height(draw, smallfont) + 3)
+
+    def paint(image, pen, x, y):
+        titley = y + (titleheight - line_height(pen, font) * 2) // 2
+        for heading in headings:
+            draw_rich(image, pen, x + icon.width + 8, titley, heading, font, WHITE)
+            titley += line_height(pen, font)
+        top = y + titleheight + 6
+        for row in rows:
+            draw_rich(image, pen, x, top, row, smallfont, SMALL_FILL)
+            top += line_height(pen, smallfont) + 3
+
+    return {"w": width, "h": height, "render": paint,
+            "pixelicon": (icon, 0, (titleheight - icon.height) // 2)}
 
 def avatar_block(draw, username, avatar_img, font, avatar_size):
     gap = 10
@@ -352,10 +380,12 @@ def align_for(pos):
         return "right"
     return "center"
 
-def render_banner(elements, input_path, output_path, fontsize=25, padding=60, avatar_size=64, small_fontsize=None):
+def render_banner(elements, input_path, output_path, fontsize=25, padding=60, avatar_size=64, small_fontsize=None,
+                  doodle=None, overlay=None):
     im = Image.open(input_path).convert("RGBA")
     if im.size != WORK_SIZE:
         im = im.resize(WORK_SIZE, Image.LANCZOS)
+    base = im.copy()
     draw = ImageDraw.Draw(im)
     font = load_font(fontsize)
     small_font = load_font(max(1, small_fontsize or fontsize//2))
@@ -372,20 +402,26 @@ def render_banner(elements, input_path, output_path, fontsize=25, padding=60, av
         elif kind == "avatar":
             block = avatar_block(draw, e["username"], e.get("avatar"), font, avatar_size)
         elif kind == "followers":
-            block = followers_block(draw, e.get("header", ""), e["followers"], font, small_font, avatar_size, align)
+            block = followers_block(draw, e.get("header", ""), e["followers"], font, small_font, min(avatar_size, 26), align)
+        elif kind == "projects":
+            block = projects(draw, e["names"], e["icon"], font, small_font)
         elif kind == "label":
             block = label_block(draw, e["text"], e["color"], font)
+        elif kind == "presence":
+            block = label_block(draw, e["text"], WHITE, font)
         else:
             continue
         x, y = place(pos, block["w"], block["h"], W, H, padding)
+        if kind == "presence":
+            y += 10
         rect = [x-bg_padding, y-bg_padding, x+block["w"]+bg_padding, y+block["h"]+bg_padding]
         placed.append((rect, block, x, y))
 
-    overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
+    layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(layer)
     for rect, _, _, _ in placed:
         od.rounded_rectangle(rect, radius=corner_radius, fill=(0, 0, 0, 80))
-    im = Image.alpha_composite(im, overlay)
+    im = layer
 
     draw = ImageDraw.Draw(im)
     for rect, block, x, y in placed:
@@ -393,6 +429,24 @@ def render_banner(elements, input_path, output_path, fontsize=25, padding=60, av
 
     if im.size != BANNER_SIZE:
         im = im.resize(BANNER_SIZE, Image.LANCZOS)
+    for _, block, x, y in placed:
+        if "pixelicon" in block:
+            icon, left, top = block["pixelicon"]
+            size = (round(icon.width * im.width / W), round(icon.height * im.height / H))
+            icon = icon.resize(size, Image.Resampling.NEAREST)
+            im.paste(icon, (round((x + left) * im.width / W), round((y + top) * im.height / H)), icon)
+    if overlay:
+        Path(overlay).parent.mkdir(parents=True, exist_ok=True)
+        im.save(overlay, format="PNG")
+    if base.size != BANNER_SIZE:
+        base = base.resize(BANNER_SIZE, Image.Resampling.LANCZOS)
+    if doodle and Path(doodle).exists():
+        with Image.open(doodle) as source:
+            strokes = source.convert("RGBA")
+        if strokes.size != BANNER_SIZE:
+            strokes = strokes.resize(BANNER_SIZE, Image.Resampling.LANCZOS)
+        base = Image.alpha_composite(base, strokes)
+    im = Image.alpha_composite(base, im)
     im.save(output_path, format="PNG", optimize=False)
     return im
 

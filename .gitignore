@@ -15,3 +15,12 @@ doodle.png
 uploadbanner.png
 test_out.png
 config.ini
+cloudflare/.wrangler/
+cloudflare/.dev.vars
+cloudflare/node_modules/
+cloudflare/editor.html
+cloudflare/empty.png
+android/build/
+android/local.properties
+android/connection.json
+/pfpmerged.png
